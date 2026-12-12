@@ -411,6 +411,85 @@ mod bridge_tests {
     use super::*;
 
     #[test]
+    fn invalid_selections_and_non_finite_coefficients_keep_bridge_closed() {
+        let mut game = GameEngine::new(BRIDGE_LANDING_X, BRIDGE_Y, None);
+        game.load_inventory(&[0, 1, 2, 3]);
+        for (first, second) in [(0, 1), (1, 0), (2, 2), (3, 3)] {
+            assert!(!game.basis_is_valid(first, second));
+            assert!(!game.try_open_bridge(first, second, 3.0, 1.0));
+            assert!(!game.bridge_open());
+        }
+        for invalid in VECTOR_ITEMS.len() as u8..=u8::MAX {
+            assert!(!game.basis_is_valid(invalid, 3));
+            assert!(!game.basis_is_valid(2, invalid));
+            assert!(!game.try_open_bridge(invalid, 3, 3.0, 1.0));
+            assert!(!game.try_open_bridge(2, invalid, 3.0, 1.0));
+            assert!(!game.bridge_open());
+        }
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
+            assert!(!game.try_open_bridge(2, 3, value, 1.0));
+            assert!(!game.try_open_bridge(2, 3, 3.0, value));
+            assert!(!game.bridge_open());
+        }
+        // Toleransi koefisien tetap 1e-4 sesuai perilaku game sebelumnya.
+        assert!(!game.try_open_bridge(2, 3, 3.0 + 2e-4, 1.0));
+        assert!(!game.try_open_bridge(2, 3, 3.0, 1.0 - 2e-4));
+        assert!(game.try_open_bridge(2, 3, 3.0 + 5e-5, 1.0 - 5e-5));
+    }
+
+    #[test]
+    fn inventory_loading_is_additive_idempotent_and_keeps_json_contract() {
+        let mut game = GameEngine::new(BRIDGE_LANDING_X, BRIDGE_Y, None);
+        assert_eq!(game.inventory_mask(), 0);
+        assert_eq!(game.inventory_json(), "[]");
+        assert!(!game.basis_is_valid(2, 3));
+        game.load_inventory(&[3, 3, 4, 8, 255]);
+        game.load_inventory(&[]);
+        assert_eq!(game.inventory_mask(), 8);
+        assert!(!game.basis_is_valid(2, 3));
+        assert!(!game.try_open_bridge(2, 3, 3.0, 1.0));
+        game.load_inventory(&[2, 3, 2]);
+        assert_eq!(game.inventory_mask(), 12);
+        assert!(game.basis_is_valid(2, 3));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&game.inventory_json()).unwrap(),
+            serde_json::json!([
+                {"id": 2, "label": "C", "x": 1.0, "y": 1.0},
+                {"id": 3, "label": "D", "x": 1.0, "y": -1.0}
+            ])
+        );
+    }
+
+    #[test]
+    fn reversed_basis_opens_bridge_once_and_restores_a_crossable_save() {
+        let mut game = GameEngine::new(BRIDGE_LANDING_X, BRIDGE_Y, None);
+        game.load_inventory(&[2, 3]);
+        game.set_input(BTN_RIGHT);
+        for _ in 0..20 {
+            game.update();
+        }
+        assert!(!game.bridge_open());
+        assert!(game.get_pos_x() < RIVER_COLUMN as f32 * 16.0);
+        assert!(!game.try_open_bridge(3, 2, 3.0, 1.0));
+        assert!(game.try_open_bridge(3, 2, 1.0, 3.0));
+        assert!(!game.try_open_bridge(3, 2, 1.0, 3.0));
+        for _ in 0..60 {
+            game.update();
+        }
+        assert!(game.get_pos_x() > (RIVER_COLUMN + RIVER_WIDTH) as f32 * 16.0);
+        assert_eq!(game.bridge_build_tick, BRIDGE_BUILT_TICK);
+
+        let mut resumed =
+            GameEngine::new(game.get_pos_x(), game.get_pos_y(), Some(game.bridge_open()));
+        resumed.load_inventory(&[2, 3]);
+        assert!(resumed.bridge_open());
+        assert_eq!(resumed.player_pos, game.player_pos);
+        assert_eq!(resumed.inventory_json(), game.inventory_json());
+        assert_eq!(resumed.bridge_build_tick, BRIDGE_BUILT_TICK);
+        assert!(!resumed.hits_wall(208.0, BRIDGE_Y));
+    }
+
+    #[test]
     fn bridge_requires_collected_vectors_and_correct_coordinates() {
         let mut game = GameEngine::new(48.0, 96.0, None);
         for &(x, y) in &PICKUP_POSITIONS {
