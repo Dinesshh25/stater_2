@@ -45,11 +45,43 @@
     #basis-plot { display: block; width: 100%; height: clamp(110px, 23dvh, 196px); background: #171925; }
     #basis-preview figcaption { margin-top: 5px; line-height: 1.5; }
     #bridge-dialog .cancel { background: #414868; color: #fff; }
+
+    body, #login-box {background:#131c31 url('art/dusk.png') center/cover;image-rendering:pixelated}
+    #login-box {overflow:auto;justify-content:safe center}
+    #login-box h3 {font-size:clamp(26px,6vw,52px);letter-spacing:-2px;margin:0 0 14px;color:#ffe497;text-shadow:0 4px #9d4d39,0 8px #261d38;text-transform:uppercase}
+    #login-form, #bridge-dialog, #commands, #sign-hint, canvas {
+      border:12px solid #603951;border-image:url('art/panel.png') 5 / 12px stretch;
+      background-color:#172139;border-radius:0;box-shadow:0 6px #17132999}
+    #login-form {padding:18px;max-width:100%}
+    #login-form input,#login-form button {max-width:100%;font-size:14px}
+    #login-form input {background:#fff2cc;color:#262139;box-shadow:0 3px #966044}
+    #login-form:before,#bridge-title:before,#commands summary:before,#btn-bridge:before,#btn-save:before {
+      content:"";display:inline-block;width:24px;height:24px;vertical-align:middle;margin-right:8px;
+      background:url('art/gem.png') center/contain no-repeat}
+    #login-form:before {width:64px;height:64px;background-image:url('art/hero.png');margin:0}
+    #bridge-title:before,#btn-bridge:before {background-image:url('art/bridge.png')}
+    #commands summary:before {background-image:url('art/hero.png')}
+    #bridge-title,#commands summary {color:#ffdf93}
+    #btn-go,#btn-bridge,#btn-save,#bridge-dialog button:not(.cancel) {background:#ffd077!important;color:#352239!important;box-shadow:inset 0 -4px #cd7744,inset 0 2px #fff0b0;font-weight:bold;border-radius:0}
+    button:enabled:hover,summary:hover {filter:brightness(1.14)}
+    .topbar,.controls {background:#131d32f5;flex-wrap:wrap}
+    .topbar-right {flex-wrap:wrap}
+    .btn,#btn-sprites {border-radius:0;box-shadow:inset 0 -4px #10172c,inset 0 2px #93a5c2}
+    #commands {position:relative;padding:3px 8px;font-size:13px;z-index:3}
+    #commands summary {cursor:pointer;list-style:none}
+    #commands div {position:absolute;left:-12px;top:calc(100% + 10px);width:min(270px,85vw);padding:14px;line-height:1.6;background:#172139;border:3px solid #e7a65f}
+    #commands img {vertical-align:middle;width:26px;margin-right:8px}
+    #hud,#inventory {background:#141d32ed;padding:6px 12px;margin:3px 0;text-align:center}
+    #bridge-dialog {overflow:auto}
+    #bridge-dialog::backdrop {background:#111428db}
+    #bridge-dialog input,#bridge-dialog select {border:2px solid #997058;background:#fff0ce;color:#30243c}
+    #login-error:not(:empty) {background:#171329;padding:6px}
+    @media(max-width:650px){.topbar{gap:4px;padding:4px}.topbar-right{gap:4px}#status{flex:1}#hud{font-size:11px}#commands{border-width:6px;border-image-width:6px}}
   </style>
 </head>
 <body>
   <div id="login-box">
-    <h3>Vector Valley · Menara Sprint 2</h3>
+    <h3>Vector Valley</h3>
     <form id="login-form">
       <input id="uname" placeholder="Nama pengguna / NIM" autocomplete="username" required />
       <input id="upass" type="password" placeholder="Kata sandi akun uji" autocomplete="current-password" required />
@@ -63,7 +95,7 @@
     <div class="topbar-right">
       <button id="btn-sprites" type="button" aria-pressed="false" hidden>Sprites: Off</button>
       <span id="save-msg"></span>
-      <button id="btn-save" disabled>💾 Simpan ke SQLite</button>
+      <button id="btn-save" disabled>Simpan ke SQLite</button>
     </div>
   </div>
   <div class="screen">
@@ -71,6 +103,15 @@
       <canvas id="gba" width="240" height="160"></canvas>
       <p id="sign-hint" aria-live="polite" hidden><strong id="sign-title">JTK POLBAN 2026 - MR</strong><br><span id="sign-message"></span></p>
     </div>
+    <details id="commands">
+      <summary>Perintah</summary>
+      <div>← ↑ ↓ → &nbsp; Bergerak<br>
+        <img src="art/bridge.png" alt="">Dekati ujung jembatan untuk membuka latihan.<br>
+        <img src="art/gate0.png" alt="">Masuk portal ke level 2.<br>
+        <img src="art/gem.png" alt="">Cari kristal di kanan atas.<br>
+        <img src="art/rock.png" alt="">Hindari batu, pohon, papan dan slime.
+      </div>
+    </details>
     <p id="hud">Login untuk mulai bermain.</p>
     <p id="inventory" aria-live="polite"></p>
     <button id="btn-bridge" type="button" hidden>Periksa jembatan</button>
@@ -136,9 +177,9 @@
 
     let engine = null;
     const spritePreference = 'vector-valley-sprint02-sprites';
-    let spritesEnabled = false;
+    let spritesEnabled = true;
     try {
-      spritesEnabled = localStorage.getItem(spritePreference) === 'on';
+      spritesEnabled = localStorage.getItem(spritePreference) !== 'off';
     } catch {
       // The toggle still works if browser storage is unavailable.
     }
