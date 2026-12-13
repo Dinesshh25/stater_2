@@ -25,14 +25,36 @@ const PLANK_INTERVAL: i32 = 4;
 const PLANK_DROP_TICKS: i32 = 6;
 const BRIDGE_BUILT_TICK: i32 = (PLANK_COUNT - 1) * PLANK_INTERVAL + PLANK_DROP_TICKS;
 const BRIDGE_PLAQUE: &[u8; 72 * 18 * 4] = include_bytes!("../../assets/sprites/bridge-plaque.rgba");
-const ADVENTURER: &[u8; 16 * 16 * 4] = include_bytes!("../../assets/sprites/adventurer.rgba");
-const MOSS_MONSTER: &[u8; 16 * 16 * 4] = include_bytes!("../../assets/sprites/moss-monster.rgba");
+const VALLEY: &[u8; 30 * 1024] = include_bytes!("../../assets/sprites/valley.rgba");
 const SIGNPOST: &[u8; 64 * 33 * 4] = include_bytes!("../../assets/sprites/signpost.rgba");
 const SIGNPOST_POS: (i32, i32) = (112, 75);
 const BRIDGE_LANDING_X: f32 = (RIVER_COLUMN as f32 - 1.0) * 16.0;
 const BRIDGE_Y: f32 = BRIDGE_ROW as f32 * 16.0;
+const FOREST: &[u8; 27648] = include_bytes!("../../assets/sprites/forest.rgba");
+const TREES: [(usize, usize); 11] = [
+    (2, 2),
+    (2, 3),
+    (9, 2),
+    (1, 9),
+    (6, 11),
+    (9, 12),
+    (16, 3),
+    (18, 4),
+    (21, 4),
+    (16, 12),
+    (21, 13),
+];
+const ROCKS: [(usize, usize); 7] = [
+    (2, 5),
+    (8, 10),
+    (9, 10),
+    (17, 10),
+    (20, 3),
+    (21, 10),
+    (6, 13),
+];
 const START: Vec2 = Vec2 { x: 32.0, y: 112.0 };
-const MOSS_MONSTER_POSITIONS: [(i32, i32); 3] = [(64, 144), (256, 112), (288, 176)];
+const MOSS_MONSTER_POSITIONS: [(i32, i32); 3] = [(64, 144), (272, 80), (288, 176)];
 const PICKUP_POSITIONS: [(f32, f32); VECTOR_ITEMS.len()] =
     [(48.0, 96.0), (96.0, 112.0), (128.0, 128.0), (160.0, 112.0)];
 
@@ -71,6 +93,9 @@ pub struct GameEngine {
     buffer: Vec<u8>,
     player_pos: Vec2,
     player_vel: Vec2,
+    second: bool,
+    animation_tick: u32,
+    facing: usize,
     sprites_enabled: bool,
     input_mask: u8,
     inventory_mask: u8,
@@ -92,6 +117,9 @@ impl GameEngine {
             buffer: vec![0; WIDTH * HEIGHT * 4],
             player_pos,
             player_vel: Vec2::new(0.0, 0.0),
+            second: false,
+            animation_tick: 0,
+            facing: 0,
             sprites_enabled: false,
             input_mask: 0,
             inventory_mask: 0,
@@ -118,6 +146,9 @@ impl GameEngine {
     }
 
     pub fn near_signpost(&self) -> bool {
+        if self.second {
+            return false;
+        }
         let (x, y) = SIGNPOST_POS;
         let center = self.player_pos.add(Vec2::new(8.0, 8.0));
         (center.x - (x + 32) as f32).abs() <= 34.0 && (center.y - (y + 33) as f32).abs() <= 18.0
@@ -163,7 +194,27 @@ impl GameEngine {
     }
 
     pub fn map_id(&self) -> String {
-        MAP_ID.to_owned()
+        if self.second { tower::GROVE } else { MAP_ID }.to_owned()
+    }
+
+    pub fn resume_grove(&mut self, x: f32, y: f32) {
+        if !self.bridge_open {
+            return;
+        }
+        self.second = true;
+        self.player_vel = Vec2::new(0.0, 0.0);
+        self.player_pos = if x.is_finite() && y.is_finite() && !self.hits_wall(x, y) {
+            Vec2::new(x, y)
+        } else {
+            Vec2::new(32.0, 192.0)
+        };
+        self.render();
+    }
+
+    pub fn at_crystal(&self) -> bool {
+        self.second
+            && (self.player_pos.x - 336.0).abs() < 12.0
+            && (self.player_pos.y - 32.0).abs() < 12.0
     }
 
     pub fn near_bridge(&self) -> bool {
@@ -245,7 +296,25 @@ impl GameEngine {
             self.player_vel.y = 0.0;
             next.y = self.player_pos.y;
         }
+        self.animation_tick = self.animation_tick.wrapping_add(1);
+        if next.x != self.player_pos.x {
+            self.facing = if next.x < self.player_pos.x { 2 } else { 3 };
+        } else if next.y != self.player_pos.y {
+            self.facing = usize::from(next.y < self.player_pos.y);
+        }
         self.player_pos = next;
+        if self.second {
+            self.render();
+            return;
+        }
+        if self.bridge_open
+            && self.bridge_build_tick >= BRIDGE_BUILT_TICK
+            && (next.x - 304.0).abs() <= 10.0
+            && (next.y - 112.0).abs() <= 12.0
+        {
+            self.resume_grove(32.0, 192.0);
+            return;
+        }
         for (id, &(x, y)) in PICKUP_POSITIONS.iter().enumerate() {
             if (self.player_pos.x - x).abs() <= 9.0 && (self.player_pos.y - y).abs() <= 9.0 {
                 self.inventory_mask |= 1 << id;
@@ -264,6 +333,21 @@ impl GameEngine {
         if tx == 0 || ty == 0 || tx >= MAP_COLUMNS - 1 || ty >= MAP_ROWS - 1 {
             return 1;
         }
+        if self.second {
+            return match (tx, ty) {
+                (5, 4..=14) | (15, 5..=14) | (19, 1..=8) => 1,
+                (10, 1..=10) | (6..=8, 7) | (16..=17, 8) => 5,
+                (11..=14, 7..=9) | (6..=9, 2..=3) => 2,
+                (2, 3) | (3, 8) | (13, 12) | (17, 2) | (21, 12) => 5,
+                _ => 0,
+            };
+        }
+        if TREES.contains(&(tx, ty)) {
+            return 5;
+        }
+        if ROCKS.contains(&(tx, ty)) {
+            return 1;
+        }
         if (RIVER_COLUMN..RIVER_COLUMN + RIVER_WIDTH).contains(&tx) {
             return if (BRIDGE_ROW..BRIDGE_ROW + BRIDGE_WIDTH).contains(&ty) {
                 4
@@ -279,7 +363,7 @@ impl GameEngine {
 
     fn is_solid(&self, px: f32, py: f32) -> bool {
         match self.tile_at(px, py) {
-            1 | 3 => true,
+            1 | 3 | 5 => true,
             4 => !self.bridge_open,
             _ => false,
         }
@@ -290,6 +374,22 @@ impl GameEngine {
         let max_x = x + 13.9;
         let min_y = y + 2.0;
         let max_y = y + 13.9;
+        let overlaps = |left: i32, top: i32, w: i32, h: i32| {
+            max_x >= left as f32
+                && min_x < (left + w) as f32
+                && max_y >= top as f32
+                && min_y < (top + h) as f32
+        };
+        if !self.second {
+            let (sx, sy) = SIGNPOST_POS;
+            if overlaps(sx, sy - 17, 64, 50)
+                || MOSS_MONSTER_POSITIONS
+                    .iter()
+                    .any(|&(mx, my)| overlaps(mx, my, 16, 16))
+            {
+                return true;
+            }
+        }
         self.is_solid(min_x, min_y)
             || self.is_solid(max_x, min_y)
             || self.is_solid(min_x, max_y)
@@ -348,13 +448,41 @@ impl GameEngine {
         }
     }
 
+    // Vertical strip of 16x16 RGBA frames in valley.png.
+    fn draw_frame(&mut self, x: i32, y: i32, index: usize) {
+        let offset = index * 1024;
+        self.draw_sprite(x, y, 16, &VALLEY[offset..offset + 1024]);
+    }
+
     fn render(&mut self) {
+        let tick = self.animation_tick as usize;
         let (camera_x, camera_y) = self.camera();
         let left = camera_x as usize / 16;
         let top = camera_y as usize / 16;
         for ty in top..(camera_y as usize + HEIGHT).div_ceil(16) {
             for tx in left..(camera_x as usize + WIDTH).div_ceil(16) {
-                let c = match self.map_tile(tx, ty) {
+                let tile = self.map_tile(tx, ty);
+                if matches!(tile, 1 | 5) {
+                    let x = tx as i32 * 16 - camera_x;
+                    let y = ty as i32 * 16 - camera_y;
+                    self.draw_frame(x, y, 20);
+                    let offset = if tile == 5 { 1024 } else { 0 };
+                    self.draw_sprite(x, y, 16, &FOREST[offset..offset + 1024]);
+                    continue;
+                }
+                if self.sprites_enabled {
+                    let variant = (tx * 37 + ty * 53 + tx * ty * 7) % 13;
+                    let frame = match tile {
+                        2 => 25,
+                        3 | 4 => 26 + (tick / 15 + ty) % 4,
+                        _ => 20 + if variant <= 3 { variant } else { 0 },
+                    };
+                    let x = tx as i32 * 16 - camera_x;
+                    let y = ty as i32 * 16 - camera_y;
+                    self.draw_frame(x, y, frame);
+                    continue;
+                }
+                let c = match tile {
                     1 => [45, 90, 55, 255],
                     2 => [165, 225, 250, 255],
                     3 | 4 => [42, 128, 185, 255],
@@ -369,14 +497,29 @@ impl GameEngine {
                 );
             }
         }
+        if self.second {
+            let bob = ((tick / 12) % 3) as i32;
+            self.draw_sprite(336 - camera_x, 32 - camera_y - bob, 16, &FOREST[26624..]);
+            self.draw_player(camera_x, camera_y, tick);
+            return;
+        }
         self.draw_bridge(camera_x, camera_y);
+        if self.bridge_open && self.bridge_build_tick >= BRIDGE_BUILT_TICK {
+            let offset = 2048 + (tick / 6 % 8) * 3072;
+            self.draw_sprite(
+                300 - camera_x,
+                96 - camera_y,
+                24,
+                &FOREST[offset..offset + 3072],
+            );
+        }
         let (x, y) = SIGNPOST_POS;
         self.draw_sprite(x - camera_x - 4, y - camera_y - 17, 72, BRIDGE_PLAQUE);
         self.draw_sprite(x - camera_x, y - camera_y, 64, SIGNPOST);
         for (x, y) in MOSS_MONSTER_POSITIONS {
             let (x, y) = (x - camera_x, y - camera_y);
             if self.sprites_enabled {
-                self.draw_sprite(x, y, 16, MOSS_MONSTER);
+                self.draw_frame(x, y, 16 + (tick / 14) % 4);
             } else {
                 self.draw_rect(x + 2, y + 2, 12, 12, [66, 52, 96, 255]);
             }
@@ -388,10 +531,17 @@ impl GameEngine {
                 self.draw_rect(x + 6, y + 6, 4, 4, [248, 219, 128, 255]);
             }
         }
+        self.draw_player(camera_x, camera_y, tick);
+    }
+
+    fn draw_player(&mut self, camera_x: i32, camera_y: i32, tick: usize) {
         let x = self.player_pos.x as i32 - camera_x;
         let y = self.player_pos.y as i32 - camera_y;
         if self.sprites_enabled {
-            self.draw_sprite(x, y, 16, ADVENTURER);
+            let moving = self.player_vel.x != 0.0 || self.player_vel.y != 0.0;
+            let step = if moving { (tick / 7) % 4 } else { 0 };
+            let breath = i32::from(!moving && tick % 90 < 30);
+            self.draw_frame(x, y - breath, self.facing * 4 + step);
         } else {
             self.draw_rect(x + 2, y + 2, 12, 12, [225, 55, 55, 255]);
         }
@@ -536,12 +686,38 @@ mod bridge_tests {
     }
 
     #[test]
-    fn moss_monsters_are_on_walkable_bridge_floor_tiles() {
+    fn monsters_block_player_on_walkable_tiles() {
         let game = GameEngine::new(32.0, 112.0, None);
         for (x, y) in MOSS_MONSTER_POSITIONS {
             let (x, y) = (x as f32, y as f32);
-            assert!(!game.hits_wall(x, y));
+            assert!(!game.is_solid(x, y));
+            assert!(game.hits_wall(x, y));
             assert!(!PICKUP_POSITIONS.contains(&(x, y)));
         }
+    }
+
+    #[test]
+    fn obstacles_portal_and_grove_route() {
+        let mut g = GameEngine::new(304.0, 112.0, Some(true));
+        g.set_sprites_enabled(true);
+        assert!(g.hits_wall(128.0, 80.0));
+        assert!(g.hits_wall(32.0, 32.0));
+        assert!(g.hits_wall(32.0, 80.0));
+        g.update();
+        assert_eq!(g.map_id(), tower::GROVE);
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![(2, 12)];
+        while let Some((x, y)) = todo.pop() {
+            if !seen.insert((x, y)) || g.hits_wall((x * 16) as f32, (y * 16) as f32) {
+                continue;
+            }
+            if (x, y) == (21, 2) {
+                g.resume_grove(336.0, 32.0);
+                assert!(g.at_crystal());
+                return;
+            }
+            todo.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]);
+        }
+        panic!("Kristal tidak terjangkau");
     }
 }
