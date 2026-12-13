@@ -462,7 +462,12 @@ fn validate_save_request(req: &SaveReq) -> Result<(), ApiError> {
         && req.pos_y.is_finite()
         && (0.0..(MAP_COLUMNS * 16) as f32).contains(&req.pos_x)
         && (0.0..(MAP_ROWS * 16) as f32).contains(&req.pos_y);
-    if !valid_position || req.map_id.as_deref().is_some_and(|id| id != MAP_ID) {
+    if !valid_position
+        || req
+            .map_id
+            .as_deref()
+            .is_some_and(|id| id != MAP_ID && !(id == tower::GROVE && req.bridge_open))
+    {
         return Err(api_error(
             StatusCode::BAD_REQUEST,
             "Lantai atau posisi tidak valid.",
@@ -491,10 +496,16 @@ async fn save_progress(
     let affected = tx
         .execute(
             "UPDATE player_saves
-         SET pos_x = ?1, pos_y = ?2, bridge_open = MAX(bridge_open, ?3),
+         SET pos_x = ?1, pos_y = ?2, bridge_open = MAX(bridge_open, ?3), map_id = ?5,
              updated_at = CURRENT_TIMESTAMP
          WHERE user_id = ?4",
-            params![req.pos_x, req.pos_y, req.bridge_open, user_id],
+            params![
+                req.pos_x,
+                req.pos_y,
+                req.bridge_open,
+                user_id,
+                req.map_id.as_deref().unwrap_or(MAP_ID)
+            ],
         )
         .map_err(internal_error)?;
     if affected == 0 {
@@ -583,9 +594,10 @@ mod tests {
         .expect("save succeeds");
         assert_eq!(res, "OK");
 
-        let Json(player_state) = get_player_state(State(Arc::clone(&state)), cookie_headers.clone())
-            .await
-            .expect("get_player_state succeeds");
+        let Json(player_state) =
+            get_player_state(State(Arc::clone(&state)), cookie_headers.clone())
+                .await
+                .expect("get_player_state succeeds");
         assert_eq!(player_state.save.pos_x, 224.0);
         assert!(player_state.save.bridge_open);
         assert_eq!(player_state.vector_ids, vec![0, 2, 3]);
@@ -636,6 +648,25 @@ mod tests {
                 pos_y: 112.0,
                 map_id: Some(MAP_ID.to_string()),
                 bridge_open: false,
+        save_progress(
+            State(Arc::clone(&state)),
+            cookie_headers.clone(),
+            Json(SaveReq {
+                pos_x: 32.0,
+                pos_y: 192.0,
+                map_id: Some(tower::GROVE.to_owned()),
+                bridge_open: true,
+                vector_ids: vec![],
+            }),
+        )
+        .await
+        .expect("save grove");
+        let Json(restored) = get_player_state(State(Arc::clone(&state)), cookie_headers.clone())
+            .await
+            .expect("restore grove");
+        assert_eq!(restored.save.map_id, tower::GROVE);
+        assert_eq!(restored.save.pos_y, 192.0);
+
                 vector_ids: vec![99],
             }),
         )
