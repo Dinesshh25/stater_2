@@ -77,6 +77,16 @@
     #bridge-dialog input,#bridge-dialog select {border:2px solid #997058;background:#fff0ce;color:#30243c}
     #login-error:not(:empty) {background:#171329;padding:6px}
     @media(max-width:650px){.topbar{gap:4px;padding:4px}.topbar-right{gap:4px}#status{flex:1}#hud{font-size:11px}#commands{border-width:6px;border-image-width:6px}}
+    #main-menu {width:min(410px,94vw); color:#fff;background:#172139;border:12px solid;border-image:url('art/panel.png') 5 / 12px stretch;padding:22px;text-align:center}
+    #main-menu::backdrop {background:#12182acc}
+    #main-menu h2 {margin:0;color:#ffda82}
+    #main-menu button,#menu-open {background:#ffd077;color:#27203a;font:bold 14px monospace;padding:9px 14px;border:0;box-shadow:inset 0 -4px #b66d43;cursor:pointer}
+    #main-menu button {width:100%;margin-top:9px}
+    #main-menu #logout {background:#ffac96}
+    #main-menu p {line-height:1.5}
+    #observations {text-align:left;font-size:13px;line-height:1.55;padding-left:24px}
+    #observations li.done {color:#aff296}
+    #menu-note {color:#ffd077}
   </style>
 </head>
 <body>
@@ -91,6 +101,16 @@
   </div>
 
   <div class="topbar">
+    <button id="menu-open" type="button">Menu</button>
+    <details id="commands">
+      <summary>Perintah</summary>
+      <div>← ↑ ↓ → &nbsp; Bergerak<br>
+        <img src="art/bridge.png" alt="">Dekati ujung jembatan untuk membuka latihan.<br>
+        <img src="art/gate0.png" alt="">Masuk portal ke level 2.<br>
+        <img src="art/gem.png" alt="">Cari kristal di kanan atas.<br>
+        <img src="art/rock.png" alt="">Hindari batu, pohon, papan dan slime.
+      </div>
+    </details>
     <span id="status">Belum login</span>
     <div class="topbar-right">
       <button id="btn-sprites" type="button" aria-pressed="false" hidden>Sprites: Off</button>
@@ -103,15 +123,6 @@
       <canvas id="gba" width="240" height="160"></canvas>
       <p id="sign-hint" aria-live="polite" hidden><strong id="sign-title">JTK POLBAN 2026 - MR</strong><br><span id="sign-message"></span></p>
     </div>
-    <details id="commands">
-      <summary>Perintah</summary>
-      <div>← ↑ ↓ → &nbsp; Bergerak<br>
-        <img src="art/bridge.png" alt="">Dekati ujung jembatan untuk membuka latihan.<br>
-        <img src="art/gate0.png" alt="">Masuk portal ke level 2.<br>
-        <img src="art/gem.png" alt="">Cari kristal di kanan atas.<br>
-        <img src="art/rock.png" alt="">Hindari batu, pohon, papan dan slime.
-      </div>
-    </details>
     <p id="hud">Login untuk mulai bermain.</p>
     <p id="inventory" aria-live="polite"></p>
     <button id="btn-bridge" type="button" hidden>Periksa jembatan</button>
@@ -124,6 +135,17 @@
     </div>
   </div>
 
+  <dialog id="main-menu" aria-labelledby="menu-title">
+    <img src="art/hero.png" width="52" height="52" alt="">
+    <h2 id="menu-title">Menu utama</h2>
+    <p id="menu-note"></p>
+    <strong>3.1 · Pengamatan gameplay</strong>
+    <ol id="observations"></ol>
+    <button id="resume">Lanjut bermain</button>
+    <button id="retry">Ulangi level</button>
+    <button id="restart-bridge">Ulangi Jembatan Vektor</button>
+    <button id="logout">Logout</button>
+  </dialog>
   <dialog id="bridge-dialog" aria-labelledby="bridge-title">
     <h2 id="bridge-title">Jembatan vektor</h2>
     <p>Pilih dua vektor inventori sebagai kolom basis B. Cari c₁ dan c₂ sehingga Bc = (4, 2).</p>
@@ -176,6 +198,50 @@
     const solveBtn = document.getElementById('btn-bridge-solve');
 
     let engine = null;
+    const menu = document.querySelector('#main-menu');
+    const byId = id => document.getElementById(id);
+    let replay = false, solved = '', crossed = '', finished = false;
+    const steps = [
+      'Pungut A, B, C dan D.',
+      'Di (176, 112), periksa A lalu B.',
+      'Pilih C lalu D untuk target (4, 2).',
+      'Kirim koordinat salah dan ambil bukti 3.2B.',
+      'Kirim koordinat benar dan seberangi sungai.'
+    ];
+    let log = [];
+    function showMenu(message = '') {
+      mask = 0;
+      const grove = engine.map_id() === 'crystal_grove';
+      byId('menu-title').textContent = message || 'Menu utama';
+      byId('menu-note').textContent = (grove ? 'Hutan Kristal' : 'Lantai 2 · Jembatan Vektor') +
+        ' · Simpan ke SQLite sebelum logout agar progres terbaru tersimpan.';
+      byId('restart-bridge').hidden = !grove;
+      byId('observations').replaceChildren(...steps.map((text,i) => {
+        const li = document.createElement('li');
+        li.textContent = log[i] ? '✓ ' + log[i] : text;
+        if (log[i]) li.className = 'done';
+        return li;
+      }));
+      menu.showModal();
+    }
+    byId('menu-open').onclick = () => showMenu();
+    byId('resume').onclick = () => menu.close();
+    byId('logout').onclick = async () => {
+      if (!confirm('Logout? Perubahan yang belum disimpan akan hilang.')) return;
+      try {
+        const response = await fetch('/api/logout', {method:'POST'});
+        if (!response.ok) throw Error();
+        location.reload();
+      } catch {
+        byId('menu-note').textContent = 'Logout gagal. Periksa koneksi dan jalankan server terbaru.';
+      }
+    };
+    function clearRun() {
+      log = [];
+      crossed = solved = '';
+      finished = replay = false;
+      mask = 0;
+    }
     const spritePreference = 'vector-valley-sprint02-sprites';
     let spritesEnabled = true;
     try {
@@ -210,7 +276,7 @@
     };
 
     window.addEventListener('keydown', (e) => {
-      if (!engine || bridgeDialog.open) return;
+      if (!engine || bridgeDialog.open || menu.open) return;
       if (keys[e.code]) {
         e.preventDefault();
         mask |= keys[e.code];
@@ -243,6 +309,7 @@
       inventoryMask = currentMask;
       inventory = JSON.parse(engine.inventory_json());
       const items = inventory.map(({ label, x, y }) => `${label} (${x}, ${y})`);
+      if (items.length === 4 && !engine.bridge_open()) log[0] = items.join(' · ');
       inventoryEl.textContent = items.length ? `Inventori: ${items.join(' · ')}` : 'Inventori vektor kosong';
     }
 
@@ -251,8 +318,7 @@
     function refreshPreview() {
       const a = inventory.find(item => String(item.id) === basisFirst.value);
       const b = inventory.find(item => String(item.id) === basisSecond.value);
-      // A and B share the marked line in this level's inventory.
-      const dependent = a && b && (a.id === b.id || [a.label, b.label].every(label => label === 'A' || label === 'B'));
+      const dependent = a && b && !engine.basis_is_valid(a.id, b.id);
       drawVectorPreview(plot, readout, a, b, basisC1.valueAsNumber, basisC2.valueAsNumber, dependent);
       return dependent;
     }
@@ -271,9 +337,11 @@
         return;
       }
       if (dependent || !engine.basis_is_valid(Number(basisFirst.value), Number(basisSecond.value))) {
+        if (basisFirst.value === '0' && basisSecond.value === '1') log[1] = 'A, B dependen. Tidak membentang ℝ².';
         basisFeedback.textContent = 'Vektor dependen. Pasangan ini tidak membentang ℝ².';
         return;
       }
+      if (basisFirst.value === '2' && basisSecond.value === '3') log[2] = 'C, D valid untuk (4, 2).';
       basisFeedback.textContent = 'Basis valid. Masukkan koordinat target dalam urutan kolom di atas.';
       solveBtn.disabled = false;
     }
@@ -300,9 +368,11 @@
       const c1 = basisC1.valueAsNumber;
       const c2 = basisC2.valueAsNumber;
       if (engine.try_open_bridge(Number(basisFirst.value), Number(basisSecond.value), c1, c2)) {
+        solved = basisFirst.value === '2' && basisSecond.value === '3' ? 'C, D dengan (' + c1 + ', ' + c2 + ')' : '';
         bridgeDialog.close();
         return;
       }
+      if (basisFirst.value === '2' && basisSecond.value === '3') log[3] = '(' + c1 + ', ' + c2 + ') salah. Jembatan tertutup.';
       basisFeedback.textContent = 'Koordinat belum tepat. Hitung kembali c₁b₁ + c₂b₂ untuk target (4, 2).';
     });
 
@@ -329,7 +399,7 @@
 
         let wasmMod;
         try {
-          wasmMod = await import('./pkg/game_wasm.js?v=sprint02-starter');
+          wasmMod = await import('./pkg/game_wasm.js?v=forest-v1');
         } catch (impErr) {
           loginErr.textContent = 'WASM belum dikompilasi. Jalankan: cd game_wasm && wasm-pack build --target web --out-dir ../public/pkg';
           console.error(impErr);
@@ -337,8 +407,9 @@
         }
 
         const wasm = await wasmMod.default({
-          module_or_path: new URL('./pkg/game_wasm_bg.wasm?v=sprint02-starter', import.meta.url),
+          module_or_path: new URL('./pkg/game_wasm_bg.wasm?v=forest-v1', import.meta.url),
         });
+        clearRun();
         engine = new wasmMod.GameEngine(data.pos_x, data.pos_y, data.bridge_open);
         if (typeof engine.set_sprites_enabled !== 'function' || typeof engine.near_signpost !== 'function') {
           engine.free();
@@ -346,6 +417,7 @@
           loginErr.textContent = 'Paket WASM lama terdeteksi. Build ulang WASM dari paket Sprint 2, lalu muat ulang halaman.';
           return;
         }
+        if (data.map_id === 'crystal_grove') engine.resume_grove(data.pos_x, data.pos_y);
         engine.load_inventory(Uint8Array.from(data.vector_ids));
         inventoryMask = -1;
         refreshInventory();
@@ -361,9 +433,29 @@
 
         const ctx = document.getElementById('gba').getContext('2d');
 
+        let previousMap = engine.map_id();
+        function retry(bridge) {
+          if (!confirm('Mulai ulang? Progres yang belum disimpan akan hilang. Data SQLite tetap ada sampai kamu menyimpan ulang.')) return;
+          if (bridge || engine.map_id() !== 'crystal_grove') {
+            engine.free();
+            engine = new wasmMod.GameEngine(32,112,false);
+            clearRun();
+            replay = true;
+            inventoryMask = -1;
+            applySpritePreference();
+          } else {
+            engine.resume_grove(32,192);
+            finished = false;
+          }
+          saveMsgEl.textContent = '';
+          previousMap = engine.map_id();
+          menu.close();
+        }
+        byId('retry').onclick = () => retry(false);
+        byId('restart-bridge').onclick = () => retry(true);
         function loop() {
           try {
-            if (!bridgeDialog.open) {
+            if (!bridgeDialog.open && !menu.open) {
               engine.set_input(mask);
               engine.update();
             }
@@ -380,10 +472,28 @@
             const px = new Uint8ClampedArray(wasm.memory.buffer, engine.get_buffer_ptr(), 240 * 160 * 4);
             ctx.putImageData(new ImageData(px, 240, 160), 0, 0);
             const posText = `(${engine.get_pos_x().toFixed(1)}, ${engine.get_pos_y().toFixed(1)})`;
-            statusEl.textContent = `Lantai 2 · Jembatan Vektor | Posisi: ${posText}`;
-            hudEl.textContent = engine.bridge_open()
-              ? 'Jembatan terbuka. Seberangi sungai dan simpan progres di seberang.'
-              : 'Pungut item vektor kuning dan pecahkan puzzle jembatan.';
+            const map = engine.map_id();
+            if (map !== previousMap) {
+              ctx.canvas.animate([{filter:'brightness(4)'},{filter:'brightness(1)'}], 550);
+              previousMap = map;
+            }
+            const grove = map === 'crystal_grove';
+            if (!grove && engine.bridge_open() && !crossed && engine.get_pos_x() >= 240) {
+              crossed = posText;
+              if (solved) log[4] = solved + ' · Tepi timur ' + posText;
+            }
+            if (grove && engine.at_crystal() && !finished) {
+              finished = true;
+              showMenu('Hutan Kristal selesai!');
+            }
+            statusEl.textContent = (grove ? 'Level bonus 2 · Hutan Kristal' : 'Lantai 2 · Jembatan Vektor') + ' ' + posText;
+            hudEl.textContent = grove
+              ? (engine.at_crystal() ? 'Kristal ditemukan! Level 2 selesai. Simpan progresmu.' : 'Lewati labirin menuju kristal di kanan atas.')
+              : crossed ? 'Jembatan selesai! Simpan di tepi timur, buka Menu, atau masuk portal di kanan.'
+              : engine.bridge_open()
+              ? 'Jembatan terbuka. Seberangi sungai dan masuk ke portal ungu di kanan.'
+              : inventory.length < 4 ? '3.1 · Pungut item kuning A, B, C, D (' + inventory.length + '/4).'
+              : '3.1 · Periksa jembatan di (176, 112). Uji A dan B, lalu C dan D.';
             animId = requestAnimationFrame(loop);
           } catch (err) {
             hudEl.style.color = '#f7768e';
@@ -404,10 +514,12 @@
 
     saveBtn.addEventListener('click', async () => {
       if (!engine || saveBtn.disabled) return;
+      if (replay && !confirm('Ganti progres SQLite akun ini dengan hasil permainan ulang?')) return;
       saveBtn.disabled = true;
+      byId('menu-open').disabled = true;
       saveMsgEl.textContent = 'Menyimpan...';
       try {
-        const resp = await fetch('/api/save', {
+        const resp = await fetch(replay ? '/api/replay-save' : '/api/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -440,6 +552,7 @@
           saveMsgEl.textContent = data.error || 'Gagal menyimpan progres.';
           return;
         }
+        replay = false;
         saveMsgEl.style.color = '#9ece6a';
         saveMsgEl.textContent = 'Progres tersimpan di game.db.';
         setTimeout(() => {
@@ -452,6 +565,7 @@
         saveMsgEl.textContent = 'Gagal terhubung ke server.';
         console.error(err);
       } finally {
+        byId('menu-open').disabled = false;
         saveBtn.disabled = !engine;
       }
     });
