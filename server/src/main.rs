@@ -216,6 +216,8 @@ fn build_app(state: Arc<AppState>, public_dir: &Path) -> Router {
     Router::new()
         .route("/api/login", post(login_or_register))
         .route("/api/save", post(save_progress))
+        .route("/api/replay-save", post(save_replay))
+        .route("/api/logout", post(logout))
         .route("/api/state", get(get_player_state))
         .route("/api/vectors", get(get_player_vectors))
         .nest_service("/", ServeDir::new(public_dir))
@@ -484,15 +486,59 @@ fn validate_save_request(req: &SaveReq) -> Result<(), ApiError> {
     Ok(())
 }
 
+async fn logout(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<HeaderMap, ApiError> {
+    if let Some(token) = session_token(&headers) {
+        lock(&state.sessions)?.remove(token);
+    }
+    let mut response = HeaderMap::new();
+    response.insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&format!(
+            "{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+        ))
+        .map_err(internal_error)?,
+    );
+    Ok(response)
+}
+
 async fn save_progress(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(req): Json<SaveReq>,
 ) -> Result<&'static str, ApiError> {
+    write_progress(state, headers, req, false)
+}
+
+async fn save_replay(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<SaveReq>,
+) -> Result<&'static str, ApiError> {
+    write_progress(state, headers, req, true)
+}
+
+fn write_progress(
+    state: Arc<AppState>,
+    headers: HeaderMap,
+    req: SaveReq,
+    replay: bool,
+) -> Result<&'static str, ApiError> {
     let user_id = require_user_id(&state, &headers)?;
     validate_save_request(&req)?;
     let mut conn = lock(&state.db)?;
     let tx = conn.transaction().map_err(internal_error)?;
+    if replay {
+        tx.execute("DELETE FROM player_vectors WHERE user_id = ?1", [user_id])
+            .map_err(internal_error)?;
+        tx.execute(
+            "UPDATE player_saves SET bridge_open = 0 WHERE user_id = ?1",
+            [user_id],
+        )
+        .map_err(internal_error)?;
+    }
     let affected = tx
         .execute(
             "UPDATE player_saves
@@ -602,6 +648,25 @@ mod tests {
         assert!(player_state.save.bridge_open);
         assert_eq!(player_state.vector_ids, vec![0, 2, 3]);
 
+        save_progress(
+            State(Arc::clone(&state)),
+            cookie_headers.clone(),
+            Json(SaveReq {
+                pos_x: 32.0,
+                pos_y: 192.0,
+                map_id: Some(tower::GROVE.to_owned()),
+                bridge_open: true,
+                vector_ids: vec![],
+            }),
+        )
+        .await
+        .expect("save grove");
+        let Json(restored) = get_player_state(State(Arc::clone(&state)), cookie_headers.clone())
+            .await
+            .expect("restore grove");
+        assert_eq!(restored.save.map_id, tower::GROVE);
+        assert_eq!(restored.save.pos_y, 192.0);
+
         let Json(vectors) = get_player_vectors(State(state), cookie_headers)
             .await
             .expect("get_player_vectors succeeds");
@@ -648,25 +713,6 @@ mod tests {
                 pos_y: 112.0,
                 map_id: Some(MAP_ID.to_string()),
                 bridge_open: false,
-        save_progress(
-            State(Arc::clone(&state)),
-            cookie_headers.clone(),
-            Json(SaveReq {
-                pos_x: 32.0,
-                pos_y: 192.0,
-                map_id: Some(tower::GROVE.to_owned()),
-                bridge_open: true,
-                vector_ids: vec![],
-            }),
-        )
-        .await
-        .expect("save grove");
-        let Json(restored) = get_player_state(State(Arc::clone(&state)), cookie_headers.clone())
-            .await
-            .expect("restore grove");
-        assert_eq!(restored.save.map_id, tower::GROVE);
-        assert_eq!(restored.save.pos_y, 192.0);
-
                 vector_ids: vec![99],
             }),
         )
